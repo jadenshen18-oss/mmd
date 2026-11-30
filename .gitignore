@@ -1,0 +1,17 @@
+roboflow_key.txt
+.venv/
+# test photos taken at home: kept on this PC only
+med-images/
+*.jpg
+*.jpeg
+*.png
+__pycache__/
+model/
+# model weights: never commit, see README "Setting up after cloning"
+*.onnx
+*.pt
+*.pth
+*.engine
+*.tflite
+*.safetensors
+usage.db

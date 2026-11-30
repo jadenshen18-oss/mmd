@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mmd – marker &amp; pill detector</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; background: #f6f6f4; color: #222; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p.sub { margin: 0 0 16px; color: #666; }
+  #drop { border: 2px dashed #aaa; border-radius: 8px; padding: 18px; background: #fff; cursor: pointer; max-width: 520px; }
+  #drop.over { border-color: #2563eb; background: #eef3ff; }
+  #status { margin: 14px 0; font-size: 15px; }
+  .chip { display: inline-block; padding: 3px 10px; border-radius: 12px; color: #fff; margin-right: 8px; font-weight: 600; }
+  .marker { background: #dc2626; } .pill { background: #2563eb; }
+  canvas { max-width: 100%; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  .err { color: #b91c1c; }
+  #comps { margin: 0 0 14px; overflow-x: auto; }
+  #comps table { border-collapse: collapse; background: #fff; font-size: 14px; }
+  #comps th, #comps td { border: 1px solid #ddd; padding: 4px 10px; text-align: left; }
+  #comps th { background: #eee; }
+  #comps td.num, #comps th { white-space: nowrap; }
+  #comps td.num { font-family: ui-monospace, Consolas, monospace; }
+  #comps .note { color: #92400e; margin: 4px 0; }
+  #comps tr.today td { background: #fef9c3; }
+  #timebox { margin: 12px 0 0; font-size: 14px; color: #444; }
+  #timebox input { font: inherit; padding: 2px 4px; }
+  #check { margin: 14px 0; max-width: 760px; }
+  .alert { border-radius: 8px; padding: 12px 16px; margin: 0 0 8px; font-size: 17px; line-height: 1.4; }
+  .alert.missed { background: #fee2e2; border: 2px solid #dc2626; color: #7f1d1d; font-weight: 600; }
+  .alert.ok { background: #dcfce7; border: 2px solid #16a34a; color: #14532d; }
+  .alert.unknown { background: #fef3c7; border: 2px solid #d97706; color: #78350f; }
+  .alert small { display: block; font-weight: normal; color: #555; margin-top: 2px; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>mmd – marker &amp; pill detector</h1>
+<p class="sub">Roboflow model mmd_v4/2, running on this PC. <span class="chip marker">marker</span><span class="chip pill">pill</span></p>
+<label id="drop">Click to choose an image, or drop one here
+  <input id="file" type="file" accept="image/*" hidden>
+</label>
+<div id="timebox">
+  <label>Check time: <input id="at" type="datetime-local"></label>
+  <span>(leave empty to use the current time; set it to test e.g. a Tuesday at 21:00)</span>
+  <button id="clearAt" type="button">Use current time</button>
+</div>
+<div id="status"></div>
+<div id="check"></div>
+<div id="comps"></div>
+<canvas id="canvas" hidden></canvas>
+
+<script>
+const COLORS = { marker: "#dc2626", pill: "#2563eb" };
+const fileInput = document.getElementById("file"), drop = document.getElementById("drop");
+const statusEl = document.getElementById("status"), canvas = document.getElementById("canvas");
+const compsEl = document.getElementById("comps"), checkEl = document.getElementById("check");
+const atInput = document.getElementById("at");
+document.getElementById("clearAt").onclick = () => { atInput.value = ""; };
+let lastFile = null;
+// re-check the same photo when the check time changes
+atInput.onchange = () => lastFile && run(lastFile);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const COMP_COLOR = "#16a34a";
+
+fileInput.onchange = () => fileInput.files[0] && run(fileInput.files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && run(e.dataTransfer.files[0]); };
+
+async function run(file) {
+  lastFile = file;
+  statusEl.textContent = "Detecting…";
+  compsEl.innerHTML = ""; checkEl.innerHTML = "";
+  const img = await createImageBitmap(file);
+  let data;
+  try {
+    const url = atInput.value ? `/detect?at=${encodeURIComponent(atInput.value)}` : "/detect";
+    const res = await fetch(url, { method: "POST", body: file });
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+  } catch (e) {
+    statusEl.innerHTML = `<span class="err">Error: ${e.message}</span>`;
+    return;
+  }
+  draw(img, data);
+}
+
+function draw(img, data) {
+  canvas.hidden = false;
+  canvas.width = img.width; canvas.height = img.height;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0);
+  // scale in case the browser decoded a different size than the server did
+  const sx = img.width / data.width, sy = img.height / data.height;
+  const lw = Math.max(2, Math.round(img.width / 400)), fs = Math.max(12, Math.round(img.width / 70));
+  ctx.font = `bold ${fs}px system-ui, sans-serif`; ctx.textBaseline = "top";
+  drawCompartments(ctx, data.compartments || [], sx, sy, lw, fs);
+  ctx.lineWidth = lw; ctx.setLineDash([]); ctx.textBaseline = "top";
+  const counts = { marker: 0, pill: 0 };
+  for (const p of data.predictions) {
+    counts[p.class] = (counts[p.class] || 0) + 1;
+    const color = COLORS[p.class] || "#16a34a";
+    const x = (p.x - p.width / 2) * sx, y = (p.y - p.height / 2) * sy, w = p.width * sx, h = p.height * sy;
+    ctx.strokeStyle = color; ctx.strokeRect(x, y, w, h);
+    const label = `${p.class} ${Math.round(p.confidence * 100)}%`;
+    const tw = ctx.measureText(label).width + 6, th = fs + 4;
+    const ly = y - th >= 0 ? y - th : y;
+    ctx.fillStyle = color; ctx.fillRect(x - lw / 2, ly, tw, th);
+    ctx.fillStyle = "#fff"; ctx.fillText(label, x + 3 - lw / 2, ly + 2);
+  }
+  drawCompartmentNumbers(ctx, data.compartments || [], sx, sy, fs);
+  statusEl.innerHTML = Object.entries(counts)
+    .map(([c, n]) => `<span class="chip ${c}" style="background:${COLORS[c] || "#16a34a"}">${n} ${c}${n === 1 ? "" : "s"}</span>`)
+    .join("");
+  showCompartmentTable(data);
+  showCheck(data.check);
+}
+
+// Missed-medicine result for today's compartment (worked out by the server).
+function showCheck(c) {
+  if (!c) { checkEl.innerHTML = ""; return; }
+  const when = `<small>Checked ${esc(c.weekday)} ${esc(c.time)}. ${esc(c.summary)}</small>`;
+  if (c.status === "missed") {
+    checkEl.innerHTML = c.messages.map((m, i) =>
+      `<div class="alert missed">⚠ ${esc(m)}${i === c.messages.length - 1 ? when : ""}</div>`).join("");
+  } else if (c.status === "ok") {
+    checkEl.innerHTML = `<div class="alert ok">✓ No missed medicine.${when}</div>`;
+  } else {
+    checkEl.innerHTML = `<div class="alert unknown">${esc(c.summary)}<small>Checked ${esc(c.weekday)} ${esc(c.time)}.</small></div>`;
+  }
+}
+
+// Green outline + number for each compartment, drawn under the marker/pill boxes.
+function drawCompartments(ctx, comps, sx, sy, lw, fs) {
+  for (const c of comps) {
+    const v = c.vertices.map(([x, y]) => [x * sx, y * sy]);
+    ctx.beginPath();
+    v.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.closePath();
+    ctx.fillStyle = "rgba(22,163,74,0.12)"; ctx.fill();
+    ctx.strokeStyle = COMP_COLOR; ctx.lineWidth = lw * 1.5; ctx.setLineDash([lw * 5, lw * 3]); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+
+// Each compartment corner (a marker centre) as a dot with its (x, y) image coordinates,
+// so the partition can be checked by eye. Shared corners are drawn once.
+function drawCorners(ctx, comps, sx, sy, fs) {
+  const seen = new Set();
+  ctx.font = `bold ${Math.round(fs * 0.9)}px ui-monospace, Consolas, monospace`;
+  ctx.textAlign = "left"; ctx.textBaseline = "top";
+  for (const c of comps) for (const [x, y] of c.vertices) {
+    const key = `${x},${y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const px = x * sx, py = y * sy, r = Math.max(3, fs * 0.3);
+    ctx.fillStyle = "#facc15"; ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(px, py, r, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    const label = `(${x}, ${y})`, tw = ctx.measureText(label).width + 6, th = fs + 2;
+    ctx.fillStyle = "rgba(0,0,0,0.75)"; ctx.fillRect(px + r + 2, py + r, tw, th);
+    ctx.fillStyle = "#facc15"; ctx.fillText(label, px + r + 5, py + r + 2);
+  }
+  ctx.font = `bold ${fs}px system-ui, sans-serif`;
+}
+
+// Compartment numbers, drawn last so pill boxes never cover them.
+function drawCompartmentNumbers(ctx, comps, sx, sy, fs) {
+  drawCorners(ctx, comps, sx, sy, fs);
+  for (const c of comps) {
+    const v = c.vertices.map(([x, y]) => [x * sx, y * sy]);
+    const cx = v.reduce((s, p) => s + p[0], 0) / 4, cy = v.reduce((s, p) => s + p[1], 0) / 4;
+    // tag like "#1 Mon/Sun · 2 pills", centred in the compartment
+    const n = c.pills ?? 0, days = (c.days || []).map(d => d.slice(0, 3)).join("/");
+    const text = `#${c.id} ${days} · ${n} pill${n === 1 ? "" : "s"}`;
+    const w = ctx.measureText(text).width + fs, h = fs * 1.6;
+    ctx.fillStyle = COMP_COLOR; ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(text, cx, cy);
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+  }
+}
+
+function showCompartmentTable(data) {
+  const days = data.days || [];
+  let html = data.compartments_note ? `<p class="note">${data.compartments_note}</p>` : "";
+  if (days.length) {
+    const xy = ([x, y]) => `(${x}, ${y})`;
+    html += `<table><tr><th>Day</th><th>Compartment</th><th>Pills</th><th>Top-left</th><th>Top-right</th>
+      <th>Bottom-right</th><th>Bottom-left</th></tr>` +
+      days.map(d => `<tr class="${data.check && data.check.weekday === d.day ? "today" : ""}"><td><b>${d.day}</b></td><td>${d.compartment} (${d.name})</td><td><b>${d.pills}</b></td>` +
+        d.vertices.map(v => `<td class="num">${xy(v)}</td>`).join("") + "</tr>").join("") +
+      `</table>` +
+      `<p style="color:#666;margin:4px 0">Monday and Sunday share compartment 1.</p>` +
+      (data.pills_outside ? `<p class="note">${data.pills_outside} pill(s) outside all compartments.</p>` : "") +
+      `<p style="color:#666;margin:4px 0">Vertices are marker centres in image pixels (x, y), origin top-left.
+       A pill counts in the compartment that contains its centre.</p>`;
+  }
+  compsEl.innerHTML = html;
+}
+</script>
+</body>
+</html>
