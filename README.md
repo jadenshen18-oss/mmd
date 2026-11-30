@@ -1,6 +1,6 @@
-# mmd – marker & pill detector
+# mmd – Medicine Monitor Device
 
-A small local web app: upload a photo, and it draws a box around each object found by your
+Marker & pill detector. A small local web app: upload a photo, and it draws a box around each object found by your
 Roboflow model **jonasdlcv / mmd_v4, version 2** (RF-DETR small):
 **red** boxes = `marker`, **blue** boxes = `pill`, each with a label and confidence,
 plus a count of each class. The model runs on this PC (Roboflow `inference` package).
