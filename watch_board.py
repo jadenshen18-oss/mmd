@@ -23,7 +23,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-BOARD_URL = "http://192.168.1.219:7000"
+# The camera board. start_all.ps1 -BoardIp sets BOARD_URL; run by hand, the default is used.
+BOARD_URL = os.environ.get("BOARD_URL", "http://192.168.1.219:7000")
 SNAPSHOT_EVENT = "snapshot"            # same event the living-room analysis listens to
 # Payload: {"name": ..., "timestamp": ..., "image": ...}. Only the pill-box camera's snapshots
 # come to mmd; "human-detector" ones go to the fall / pain analysis (human_detect_analyze.py).

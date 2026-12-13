@@ -15,7 +15,7 @@ compartment**. Each compartment holds one day's pills (Monday to Sunday). It the
 `watch_board.py` connects mmd to the Home EverNest room dashboard
 (`C:\Users\qiaos\claude\education_agent\room_dashboard`):
 
-1. It listens to the camera board at `192.168.1.219:7000` for `snapshot` events, the same
+1. It listens to the **mmd pill-box board** (port 7000, at the IP given to `start_all.ps1` as `-mmd`) for `snapshot` events, the same
    way the living-room camera analysis does. Each one is `{"name": ..., "timestamp": ...,
    "image": ...}`:
    - `"name": "pill-box"` (the pill-box camera) comes to mmd.
